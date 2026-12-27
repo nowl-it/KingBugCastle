@@ -1,4 +1,6 @@
 #include <jni.h>
+#include <string>
+#include <stdlib.h>
 #include <android/log.h>
 #include <pthread.h>
 #include <unistd.h>
