@@ -187,6 +187,16 @@ def r_login(body, st):
     # Constants.AccountType: 0 Test, 1 Google, 2 GameCenter, 3 AppleID, 4 Guest.
     # Only /auth/register carries it; None on the token-refresh paths.
     acct_type = body_int(body["type"], None) if isinstance(body, dict) and "type" in body else None
+    # A first-time Guest register sends an EMPTY id (production mints the loginId
+    # server-side). Refusing empty ids in multiplayer breaks guest sign-in for any
+    # client that does not synthesize a persistent local id (v173+ private builds
+    # with the AutoRegister hook disabled). Mirror production: mint a durable id,
+    # hand it back in loginId, and let the normal resolve/adoption path run.
+    if not login_id and acct_type == 4:
+        import secrets as _secrets
+        login_id = "guest-" + _secrets.token_hex(8)
+        srv.CURRENT_LOGIN_ID.set(login_id)
+        admin_log("[auth] minted guest loginId for empty-id register")
     # No bind_login() here: in single-player mode _uid_for_login falls back to the
     # ACTIVE player, and recording that as "account X owns save Y" would pin every
     # account that ever logged in to it - permanently, so a later switch to
@@ -330,14 +340,22 @@ def r_building_reset_point(body, st):
 
 
 def r_player_rename(body, st):
-    new_name = str(body.get("name") or "").strip()
+    # Wire model is ChangeNicknameRequestModel{userName, castleName, kingPostfix,
+    # castlePostfix}; the response must be ChangeNicknameResponseModel{playerCash}.
+    # The old handler read body["name"], a field the client never sends, so the
+    # rename silently stored nothing and the nickname popup looped forever.
+    new_name = str(body.get("userName") or "").strip()
     if not new_name:
-        return {"success": False, "msg": "empty name"}
+        return {"playerCash": int(st.get("cash", 0))}
     st["name"] = new_name
     if body.get("castleName") is not None:
         st["castleName"] = str(body["castleName"]).strip() or st["castleName"]
+    for k in ("kingPostfix", "castlePostfix"):
+        if body.get(k) is not None:
+            st[k] = int(body[k])
+    st["hasFreeRename"] = True
     save_state(st)
-    return {"success": True, "name": st["name"], "castleName": st["castleName"]}
+    return {"playerCash": int(st.get("cash", 0))}
 
 
 # ProfilePanel.ReloadChallenge indexes invasion/difficulty records per
